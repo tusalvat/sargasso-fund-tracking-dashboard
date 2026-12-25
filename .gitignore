@@ -1,0 +1,11 @@
+# fund data and working notes stay out of the repository
+data/
+seed/
+STATE_OF_PLAY*
+# build output and generated test files
+site/
+test/shots/
+test/*_db.json
+__pycache__/
+node_modules/
+.env*

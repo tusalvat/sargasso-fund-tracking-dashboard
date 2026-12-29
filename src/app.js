@@ -3,17 +3,18 @@
   var E = SFE;
   var $ = function (id) { return document.getElementById(id); };
   var PREF_KEY = 'sargasso-fund-dashboard.v1';
-  var prefs = { val: 'auto', mode: 'gross', bbgWant: false, every: 60, showClosed: true, attrP: 'mtd', attrBy: 'source', pbpUnit: 'usd' };
+  var prefs = { val: 'auto', mode: 'gross', bbgWant: false, every: 60, showClosed: true, attrP: 'mtd', attrBy: 'source', pbpUnit: 'usd', stSc: '', stCase: 'break' };
   try { var sp = JSON.parse(localStorage.getItem(PREF_KEY) || 'null'); if (sp && typeof sp === 'object') Object.keys(prefs).forEach(function (k) { if (sp[k] !== undefined) prefs[k] = sp[k]; }); } catch (e) {}
   if ([60, 120, 300].indexOf(prefs.every) < 0) prefs.every = 60;
   if (prefs.mode !== 'gross' && prefs.mode !== 'net') prefs.mode = 'gross';
   if (['day', 'mtd', 'qtd', 'ytd', 'itd'].indexOf(prefs.attrP) < 0) prefs.attrP = 'mtd';
   if (['source', 'strategy', 'trade'].indexOf(prefs.attrBy) < 0) prefs.attrBy = 'source';
   if (prefs.pbpUnit !== 'pct') prefs.pbpUnit = 'usd';
+  if (['hold', 'break', 'all'].indexOf(prefs.stCase) < 0) prefs.stCase = 'break';
   function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) {} }
 
   var S = { db: undefined, user: null, canEdit: false, isOwner: false, downloads: null,
-    raw: { fund: null, rates: null, book: null, expenses: null, history: null, trades: [], cash: [], statements: [], marks: [], sync: null, admin: [] },
+    raw: { fund: null, rates: null, book: null, expenses: null, history: null, stress: null, trades: [], cash: [], statements: [], marks: [], sync: null, admin: [] },
     got: {}, example: false, M: null, rep: null, vN: null, live: false, dbError: null, loadTimedOut: false };
   // Bloomberg values live in memory for this view only; nothing from Bloomberg is written to the database.
   var B = { live: {}, liveFx: {}, hist: {}, histFx: {}, histRate: {} };
@@ -76,7 +77,7 @@
             var docs = snap.docs.filter(function (d) { return d.exists; }).map(function (d) { var o = Object.assign({}, d.data()); o._id = d.id; return o; });
             if (name === 'config') {
               var by = {}; docs.forEach(function (d) { by[d._id] = d; });
-              S.raw.fund = by.fund || null; S.raw.rates = by.rates || null; S.raw.book = by.book || null; S.raw.expenses = by.expenses || null; S.raw.history = by.history || null;
+              S.raw.fund = by.fund || null; S.raw.rates = by.rates || null; S.raw.book = by.book || null; S.raw.expenses = by.expenses || null; S.raw.history = by.history || null; S.raw.stress = by.stress || null;
             } else if (name === 'sync') {
               S.raw.sync = docs.filter(function (d) { return d._id === 'last'; })[0] || null;
             } else S.raw[name] = docs;
@@ -153,7 +154,8 @@
     if (warn.length) notices.push('<div class="notice"><b>Check before relying on these figures.</b><ul>' + warn.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul></div>');
     $('notices').innerHTML = notices.join('');
     if (!$('kpis')) buildShell();
-    renderKpis(rep); renderStatements(rep); renderByPosition(rep); renderNavRecon(rep); renderAdmin(rep); renderChart(rep); renderAttribution(rep); renderPositions(rep); renderMid(rep); renderCosts(rep); renderRecon(rep);
+    showTab(raw);
+    renderKpis(rep); renderStatements(rep); renderByPosition(rep); renderNavRecon(rep); renderAdmin(rep); renderChart(rep); renderAttribution(rep); renderPositions(rep); renderMid(rep); renderCosts(rep); renderRecon(rep); renderStress(rep, raw.stress);
     if (settingsDirty && !(document.activeElement && $('setup').contains(document.activeElement))) { renderSetup(rep); settingsDirty = false; }
     $('foot').textContent = 'Valuation engine 1.5 · ' + M.trades.length + ' trades, ' + M.events.filter(function (e) { return !e.synthetic; }).length + ' cash entries, ' + M.statements.length + ' Cantor statements';
   }
@@ -162,7 +164,7 @@
   function buildShell() {
     settingsDirty = true;
     $('main').innerHTML =
-      '<section class="kpis" id="kpis" aria-label="Summary"></section>' +
+      '<div class="view" id="fundV" role="tabpanel" aria-labelledby="tabFund"><section class="kpis" id="kpis" aria-label="Summary"></section>' +
       '<div class="grid2"><section class="panel" id="pnlP"></section><section class="panel" id="bsP"></section></div>' +
       '<section class="panel" id="pbpP"></section>' +
       '<section class="panel" id="navrecP"></section>' +
@@ -173,11 +175,13 @@
       '<div class="grid2"><section class="panel" id="stratP"></section><section class="panel" id="cashP"></section></div>' +
       '<section class="panel" id="costP"></section>' +
       '<section class="panel" id="reconP"></section>' +
-      '<details class="panel" id="setup"><summary><h2>Data and setup</h2><span class="hint">Cantor sync, Bloomberg connection, strategies, fund costs and benchmark rates</span></summary><div class="pb" id="setupBody"></div></details>';
+      '<details class="panel" id="setup"><summary><h2>Data and setup</h2><span class="hint">Cantor sync, Bloomberg connection, strategies, fund costs and benchmark rates</span></summary><div class="pb" id="setupBody"></div></details></div>' +
+      '<div class="view" id="stressV" role="tabpanel" aria-labelledby="tabStress" hidden><section class="panel" id="stSumP"></section><section class="panel" id="stPosP"></section><section class="panel" id="stSrcP"></section></div>';
   }
 
   function renderEmpty(raw) {
     var cfg = !!raw.fund;
+    $('tabs').hidden = true;
     $('main').innerHTML = '<div class="empty">' +
       '<h2>' + (S.db === null ? 'This view has no access to the fund database' : 'Waiting for the first Cantor sync') + '</h2>' +
       (S.db === null
@@ -815,6 +819,116 @@
   }
 
   // ---------------------------------------------------------------- reconciliation with Cantor
+  // ---------------------------------------------------------------- stress tests
+  var CASES = [
+    ['hold', 'Deals hold', 'Announced deals stay at today\'s price. Everything else moves with the scenario.'],
+    ['break', 'Deals break', 'Announced deals drop to their break price, then fall with the scenario as well.'],
+    ['all', 'Everything at once', 'Deals break, unlisted holdings fall like European equities, and share class premiums close.']
+  ];
+  function showTab(raw) {
+    var has = !!(raw.stress && raw.stress.scenarios && raw.stress.scenarios.length), on = has && location.hash === '#stress';
+    $('tabs').hidden = !has;
+    $('fundV').hidden = on; $('stressV').hidden = !on;
+    $('tabFund').setAttribute('aria-selected', String(!on)); $('tabStress').setAttribute('aria-selected', String(on));
+  }
+  function pct1(v) { return isNum(v) ? (v > 0.0005 ? '+' : v < -0.0005 ? '-' : '') + (Math.abs(v) * 100).toFixed(1) + '%' : 'n/a'; }
+  function dRange(sc) { return dLong(E.dn(sc.from)) + ' to ' + dLong(E.dn(sc.to)); }
+  function renderStress(rep, cfg) {
+    if (!cfg || !cfg.scenarios || !cfg.scenarios.length) return;
+    var M = rep.M, V = rep.V, nav = V.nav, R = {};
+    cfg.scenarios.forEach(function (sc) { R[sc.id] = {}; CASES.forEach(function (c) { R[sc.id][c[0]] = E.stress(M, V, cfg, sc, c[0]); }); });
+    var worst = null, worstSwap = null;
+    cfg.scenarios.forEach(function (sc) { CASES.forEach(function (c) {
+      var r = R[sc.id][c[0]];
+      if (!worst || r.pnl < worst.r.pnl) worst = { sc: sc, c: c, r: r };
+      if (!worstSwap || r.swap < worstSwap.r.swap) worstSwap = { sc: sc, c: c, r: r };
+    }); });
+    var flatF = {}; Object.keys(cfg.factors || {}).forEach(function (k) { flatF[k] = 0; });
+    var flatFx = {}; cfg.scenarios.forEach(function (sc) { Object.keys(sc.fx || {}).forEach(function (k) { flatFx[k] = 0; }); });
+    var flat = E.stress(M, V, cfg, { id: 'flat', eu: 0, fx: flatFx, f: flatF }, 'break');
+    var sel = cfg.scenarios.filter(function (s) { return s.id === prefs.stSc; })[0] || worst.sc;
+
+    // scenarios
+    var lo = 0, hi = 0;
+    cfg.scenarios.forEach(function (sc) { CASES.forEach(function (c) { var p = R[sc.id][c[0]].pct || 0; lo = Math.min(lo, p); hi = Math.max(hi, p); }); });
+    var step = niceStep(Math.max(hi - lo, 0.001) / 4); lo = Math.floor(lo / step - 0.15) * step; hi = hi > 0 ? Math.ceil(hi / step + 0.15) * step : step * 0.4;
+    function x(p) { return ((p - lo) / (hi - lo) * 100).toFixed(2) + '%'; }
+    var ticks = []; for (var t = Math.ceil(lo / step - 1e-9) * step; t <= hi + 1e-9; t += step) ticks.push(Math.abs(t) < 1e-9 ? 0 : t);
+    var grid = ticks.map(function (v) { return '<u' + (v === 0 ? ' class="z"' : '') + ' style="left:' + x(v) + '"></u>'; }).join('');
+    var rows = cfg.scenarios.map(function (sc) {
+      var ps = CASES.map(function (c) { return R[sc.id][c[0]].pct || 0; }), a = Math.min.apply(null, ps), b = Math.max.apply(null, ps);
+      var tip = sc.name + ': ' + CASES.map(function (c) { var r = R[sc.id][c[0]]; return c[1].toLowerCase() + ' ' + moneyC(r.pnl, true) + ' (' + pct1(r.pct) + ')'; }).join(', ');
+      return '<tr' + (sc.id === sel.id ? ' class="sel"' : '') + ' title="' + esc(tip) + '"><td><button type="button" class="pick" data-stsc="' + esc(sc.id) + '" aria-pressed="' + (sc.id === sel.id) + '">' + esc(sc.name) + eMark(sc.est) + '</button><small>' + esc(dRange(sc)) + '</small></td>' +
+        CASES.map(function (c) { var r = R[sc.id][c[0]]; return '<td class="' + clsP(r.pct) + '">' + pct1(r.pct) + '<small>' + moneyC(r.pnl, true) + '</small></td>'; }).join('') +
+        '<td class="rc"><div class="rng">' + grid + '<s style="left:' + x(a) + ';width:' + ((b - a) / (hi - lo) * 100).toFixed(2) + '%"></s>' +
+        CASES.map(function (c, i) { return '<i class="sd ' + c[0] + '" style="left:' + x(ps[i]) + '"></i>'; }).join('') + '</div></td>' +
+        '<td>' + pct1(sc.us) + '</td><td>' + pct1(sc.eu) + '</td></tr>';
+    }).join('');
+    $('stSumP').innerHTML = '<div class="ph"><h2>Historical stress tests</h2><span class="hint">Today\'s book taken through past market falls. NAV ' + moneyPlain(nav) + ', ' + (S.live ? 'live prices' : dLong(S.vN)) + '</span></div><div class="pb">' +
+      '<div class="expo"><div><b>Worst result</b><span class="neg">' + moneyC(worst.r.pnl, true) + '</span><em>' + pct1(worst.r.pct) + ' of NAV: ' + esc(worst.sc.name) + ', ' + worst.c[1].toLowerCase() + '</em></div>' +
+      '<div><b>Deals break, markets flat</b><span class="' + cls(flat.pnl) + '">' + moneyC(flat.pnl, true) + '</span><em>' + pct1(flat.pct) + ' of NAV</em></div>' +
+      '<div><b>Most cash needed for swaps</b><span>' + (worstSwap.r.swap < 0 ? moneyC(-worstSwap.r.swap) : 'None') + '</span><em>' + (worstSwap.r.swap < 0 ? esc(worstSwap.sc.name) + ', ' + worstSwap.c[1].toLowerCase() : 'Swaps gain in every scenario') + '</em></div>' +
+      '<div><b>In the money market fund</b><span>' + moneyC(V.mmfMV) + '</span><em>' + (nav ? (V.mmfMV / nav * 100).toFixed(1) + '% of NAV' : '') + ', assumed to hold its value</em></div></div>' +
+      '<div class="cases">' + CASES.map(function (c) { return '<div><b><i class="sd ' + c[0] + '"></i>' + c[1] + '</b>' + c[2] + '</div>'; }).join('') + '</div>' +
+      '<div class="tw"><table class="st stress-t"><thead><tr><th>Scenario</th>' + CASES.map(function (c) { return '<th>' + c[1].replace(' at once', '<br>at once') + '</th>'; }).join('') + '<th class="rc">Change in NAV<div class="rng ax">' + ticks.map(function (v) { return '<span style="left:' + x(v) + '">' + (Math.abs(v) < 1e-9 ? '0' : (v * 100).toFixed(step < 0.01 ? 1 : 0)) + '%</span>'; }).join('') + '</div></th><th>S&amp;P 500</th><th>European<br>equities</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="note">Assumes nothing is sold or hedged on the way down, and leaves out income, financing and changes in margin terms. It shows the size of the loss, not its likelihood. Pick a scenario to see it by holding. <sup class="e">e</sup> marks results that use estimated share price moves.</p></div>';
+
+    // by holding
+    var kase = prefs.stCase, res = R[sel.id][kase], H = cfg.holdings || {}, groups = {};
+    Object.keys(V.pos).forEach(function (sec) { var m = M.meta[sec], g = groups[m.group] = groups[m.group] || { name: m.group, legs: [], pnl: 0, mv: 0 }; g.legs.push(sec); g.pnl += res.pos[sec].pnl; g.mv += Math.abs(V.pos[sec].mv); });
+    var list = Object.keys(groups).map(function (k) { return groups[k]; }), minor = list.filter(function (g) { return g.mv < nav * 0.0001 && Math.abs(g.pnl) < nav * 0.0001; });
+    list = list.filter(function (g) { return minor.indexOf(g) < 0; }).sort(function (a, b) { return a.pnl - b.pnl; });
+    function fname(k) { var F = (cfg.factors || {})[k]; return F ? F.desc || F.label : 'European equities'; }
+    function why(sec) {
+      var o = res.pos[sec], h = H[sec] || {}, F = (cfg.factors || {})[h.factor], base = fname(h.factor) + (o.est && F ? '; estimated, sensitivity ' + F.beta.toFixed(2) + ' to European equities' : '');
+      if (o.rule === 'factor') return base;
+      if (o.rule === 'market') return 'Not mapped: moves with European equities';
+      if (o.rule === 'deal') return 'Deal goes ahead: stays at today\'s price';
+      if (o.rule === 'closing') return h.why || 'Deal closing: treated as cash due';
+      if (o.rule === 'break') return 'Break price of ' + price(h.deal.breakPx) + ', then: ' + base;
+      if (o.rule === 'unlisted') return kase === 'all' ? 'Marked down with European equities' : 'Stays at its carrying value';
+      if (o.rule === 'parity') return 'Premium closes: priced at ' + (h.parity.ratio || 1) + ' x ' + (M.meta[h.parity.sec] || {}).ticker;
+      if (o.rule === 'fwd') return 'Hedge: moves with ' + o.ccy + '/' + M.base;
+      return 'No change assumed';
+    }
+    var mx = list.reduce(function (s, g) { return Math.max(s, Math.abs(g.pnl)); }, Math.abs(res.fxBal)) || 1;
+    function bar(v) { return '<div class="track">' + (Math.abs(v) < 0.5 ? '' : '<i class="' + (v > 0 ? 'g' : 'l') + '" style="width:' + (Math.abs(v) / mx * 50).toFixed(2) + '%"></i>') + '</div>'; }
+    function cells(v) { return '<td class="' + cls(v) + '">' + money(v) + '</td><td class="' + cls(v) + '">' + (nav ? pct1(v / nav) : '') + '</td>'; }
+    function line(sec, single) {
+      var o = res.pos[sec], p = V.pos[sec], m = M.meta[sec], q = sel.fx || {}, fq = m.ccy === M.base ? 0 : (q[m.ccy] || 0);
+      var mv = o.rule === 'fwd' || !p.px ? null : (o.px1 / p.px) * (1 + fq) / (1 + o.fx) - 1;
+      return '<tr class="' + (single ? 'grp' : 'leg') + '"><td>' + esc(m.ticker) + instChip(m) + '</td>' + cells(o.pnl) + '<td class="bcell">' + (single ? bar(o.pnl) : '') + '</td><td>' + (mv === null ? '' : Math.abs(mv) < 0.0005 ? '<span class="fnt">0.0%</span>' : pct1(mv)) + eMark(o.est) + '</td>' +
+        '<td>' + (o.ccy === M.base ? '<span class="fnt">-</span>' : esc(o.ccy) + ' ' + pct1(o.fx)) + '</td><td class="why">' + esc(why(sec)) + '</td></tr>';
+    }
+    var body = list.map(function (g) {
+      if (g.legs.length === 1) return line(g.legs[0], true);
+      g.legs.sort(function (a, b) { return Math.abs(V.pos[b].mv) - Math.abs(V.pos[a].mv); });
+      return '<tr class="grp"><td>' + esc(g.name) + '</td>' + cells(g.pnl) + '<td class="bcell">' + bar(g.pnl) + '</td><td></td><td></td><td></td></tr>' + g.legs.filter(function (s) { return Math.abs(V.pos[s].mv) >= nav * 0.0001 || Math.abs(res.pos[s].pnl) >= 50; }).map(function (s) { return line(s, false); }).join('');
+    }).join('');
+    var mn = minor.reduce(function (s, g) { return s + g.pnl; }, 0);
+    if (Math.abs(mn) >= 0.5) body += '<tr class="grp"><td>Other small holdings</td>' + cells(mn) + '<td></td><td></td><td></td><td></td></tr>';
+    body += '<tr class="grp"><td>Cash and swap balances</td>' + cells(res.fxBal) + '<td class="bcell">' + bar(res.fxBal) + '</td><td></td><td></td><td class="why">Currency effect on balances outside ' + esc(M.base) + '</td></tr>';
+    body += '<tr class="key"><td>Change in NAV</td><td>' + money(res.pnl) + '</td><td>' + pct1(res.pct) + '</td><td></td><td></td><td></td><td class="why">' + moneyPlain(nav) + ' to ' + moneyPlain(res.nav1) + '</td></tr>';
+    $('stPosP').innerHTML = '<div class="ph"><h2>By holding</h2><span class="ctl"><select id="stSel" aria-label="Scenario">' + cfg.scenarios.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sel.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
+      '<div class="seg" role="group" aria-label="Case">' + CASES.map(function (c) { return '<button type="button" data-stcase="' + c[0] + '" aria-pressed="' + (c[0] === kase) + '">' + c[1] + '</button>'; }).join('') + '</div></span></div>' +
+      '<div class="pb tw"><table class="st pos-t hold-t"><thead><tr><th>Holding</th><th>' + esc(M.base) + '</th><th>% NAV</th><th style="text-align:center">Loss <span class="fnt">|</span> Gain</th><th>Price move</th><th>Currency</th><th class="l">What is assumed</th></tr></thead><tbody>' + body + '</tbody></table>' +
+      '<p class="note">On swaps, the currency move applies to the PnL only; the currency effect on their financing side is netted within cash and swap balances.</p></div>';
+
+    // moves applied, break prices and sources
+    var fk = Object.keys(cfg.factors || {}), ck = Object.keys(flatFx).filter(function (c) { return Object.keys(V.pos).some(function (s) { return M.meta[s].ccy === c || res.pos[s].ccy === c; }) || Object.keys(V.bucket).some(function (k) { return V.bucket[k].ccy === c; }); });
+    function mrow(label, fn, sub) { return '<tr><td>' + label + (sub ? ' <span class="fnt">' + esc(sub) + '</span>' : '') + '</td>' + cfg.scenarios.map(function (sc) { var v = fn(sc); return '<td>' + pct1(v.r) + eMark(v.est) + '</td>'; }).join('') + '</tr>'; }
+    var moves = mrow('S&amp;P 500', function (sc) { return { r: sc.us }; }) + mrow('European equities', function (sc) { return { r: sc.eu }; }, 'local currency') +
+      fk.map(function (k) { var F = cfg.factors[k]; return mrow(esc(F.label), function (sc) { return E.stressMove(cfg, sc, k); }, isNum(F.beta) ? 'sensitivity ' + F.beta.toFixed(2) : ''); }).join('') +
+      ck.map(function (c) { return mrow(esc(c) + ' against ' + esc(M.base), function (sc) { return { r: (sc.fx || {})[c] }; }); }).join('');
+    var deals = Object.keys(H).filter(function (s) { return H[s].deal && V.pos[s] && H[s].deal.status !== 'closing' && isNum(H[s].deal.breakPx); }).map(function (s) {
+      var d = H[s].deal, p = V.pos[s];
+      return '<tr><td>' + esc(M.meta[s].ticker) + '</td><td>' + price(p.px) + '</td><td>' + (isNum(d.offer) ? price(d.offer) : '') + '</td><td>' + price(d.breakPx) + '</td><td>' + pct1(d.breakPx / p.px - 1) + '</td><td>' + money(flat.pos[s].pnl) + '</td></tr>';
+    }).join('');
+    $('stSrcP').innerHTML = '<div class="ph"><h2>Moves applied</h2><span class="hint">Share prices with dividends, in local currency</span></div><div class="pb"><div class="tw"><table class="mini"><thead><tr><th>Move over the scenario</th>' + cfg.scenarios.map(function (s) { return '<th>' + esc(s.short || s.name) + '</th>'; }).join('') + '</tr></thead><tbody>' + moves + '</tbody></table></div>' +
+      '<div class="grid2" style="gap:20px"><div><h3>If the deals break</h3><div class="tw"><table class="mini"><thead><tr><th>Deal</th><th>Price now</th><th>Offer</th><th>Break price</th><th>Fall</th><th>' + esc(M.base) + '</th></tr></thead><tbody>' + (deals || '<tr><td colspan="6" class="fnt">No open deals.</td></tr>') + '</tbody></table></div>' + (cfg.breakSource ? '<p class="note">Break prices from ' + esc(cfg.breakSource) + '.</p>' : '') + '</div>' +
+      '<div><h3>Sources</h3><ul class="src-list">' + (cfg.sources || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ul></div></div></div>';
+  }
+
   function renderRecon(rep) {
     var R = rep.recon, el = $('reconP'), M = rep.M;
     if (!R) { el.innerHTML = '<div class="ph"><h2>Check against Cantor</h2></div><div class="pb"><p class="note">Appears once a Cantor statement has been loaded. It compares Cantor\'s positions and balances with the trades and activity recorded since inception.</p></div>'; return; }
@@ -912,6 +1026,16 @@
     if (!b) return;
     if (b.id === 'exOn') { S.example = true; render(); return; }
     if (b.id === 'exOff') { S.example = false; $('main').innerHTML = ''; render(); return; }
+    if (b.dataset.tab) { if (location.hash !== '#' + b.dataset.tab) location.hash = b.dataset.tab; return; }
+    if (b.dataset.stcase || b.dataset.stsc) {
+      var at = b.dataset.stcase ? '[data-stcase="' + b.dataset.stcase + '"]' : '[data-stsc="' + b.dataset.stsc + '"]';
+      if (b.dataset.stcase) prefs.stCase = b.dataset.stcase; else prefs.stSc = b.dataset.stsc;
+      savePrefs(); if (!S.rep) return;
+      renderStress(S.rep, currentRaw().stress);
+      var nb = document.querySelector(at); if (nb) nb.focus({ preventScroll: true });
+      if (b.dataset.stsc) $('stPosP').scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (b.dataset.mode) { prefs.mode = b.dataset.mode; savePrefs(); render(); return; }
     if (b.dataset.attrp) { prefs.attrP = b.dataset.attrp; savePrefs(); if (S.rep) renderAttribution(S.rep); return; }
     if (b.dataset.attrby) { prefs.attrBy = b.dataset.attrby; savePrefs(); if (S.rep) renderAttribution(S.rep); return; }
@@ -958,6 +1082,7 @@
       if (keep === prefs.val) return;
       savePrefs(); render();
     }
+    else if (t.id === 'stSel') { prefs.stSc = t.value; savePrefs(); if (S.rep) renderStress(S.rep, currentRaw().stress); var again = $('stSel'); if (again) again.focus(); }
     else if (t.id === 'showClosed') { prefs.showClosed = t.checked; savePrefs(); render(); }
     else if (t.id === 'bbgEvery') { prefs.every = +t.value; savePrefs(); if (BBG.on) watchLive(true); }
   });
@@ -1203,6 +1328,12 @@
           { _id: 'e3', date: '2026-09-15', ccy: 'GBP', amount: 1200, type: 'dividend', security: 'EXA LN Equity' },
           { _id: 'e4', date: '2026-10-05', ccy: 'USD', amount: -12000, type: 'admin_fee' }
         ],
+        stress: { scenarios: [
+            { id: 'x1', name: 'Example market fall', short: 'Example 1', from: '2020-02-19', to: '2020-03-23', us: -0.3, eu: -0.35, fx: { GBP: -0.1, EUR: -0.02 }, f: { a: -0.4, b: -0.45 } },
+            { id: 'x2', name: 'Example rate shock', short: 'Example 2', from: '2022-01-03', to: '2022-10-12', us: -0.25, eu: -0.15, fx: { GBP: -0.15, EUR: -0.12 }, est: true }],
+          factors: { a: { label: 'Example peer', desc: 'A listed peer', beta: 1.2 }, b: { label: 'Example B', desc: 'Own share price history', beta: 1.4 } },
+          holdings: { 'EXA LN Equity': { factor: 'a', deal: { status: 'open', offer: 372, breakPx: 290 } }, 'EXB US Equity': { factor: 'b', riskCcy: 'EUR', parity: { sec: 'EXB ID Equity', ratio: 1 } }, 'EXB ID Equity': { factor: 'b' }, 'EXC LN Equity': { factor: 'a' } },
+          breakSource: 'made-up figures', sources: ['Made-up moves that show how the tab reads.'] },
         statements: [], sync: { runAt: new Date().toISOString(), status: 'example' }
       };
       var last = E.prevBiz(E.todayN());
@@ -1233,6 +1364,7 @@
   })();
 
   // ---------------------------------------------------------------- start
+  window.addEventListener('hashchange', function () { if ($('kpis')) render(); });
   renderSources();
   startDb();
   bbgInit();

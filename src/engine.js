@@ -768,6 +768,67 @@ var SFE = (function () {
   }
 
   // =====================================================================================
+  // stress tests: the valuation V revalued with one scenario's price and currency moves.
+  // cfg is the config/stress document. kase: 'hold' keeps open deals at today's price; 'break' takes them to their
+  // break price first, then the market move; 'all' also marks unlisted holdings down with European equities and
+  // closes the price gap between linked share classes.
+  function stressMove(cfg, sc, factor) {
+    var h = sc.f ? num(sc.f[factor]) : null, F = (cfg.factors || {})[factor], b = F ? num(F.beta) : null;
+    if (h !== null) return { r: h, est: false };
+    return { r: Math.pow(1 + (num(sc.eu) || 0), b === null ? 1 : b) - 1, est: true };
+  }
+  function stress(M, V, cfg, sc, kase) {
+    var H = cfg.holdings || {}, out = { nav0: V.nav, pos: {}, fxBal: 0, swap: 0, est: false, missingFx: [] };
+    function fxm(c) {
+      if (!c || c === M.base) return 0;
+      var v = num((sc.fx || {})[c]);
+      if (v === null) { if (out.missingFx.indexOf(c) < 0) out.missingFx.push(c); return 0; }
+      return v;
+    }
+    Object.keys(V.pos).forEach(function (sec) {
+      var p = V.pos[sec], m = M.meta[sec], h = H[sec] || {}, o = { px1: p.px, r: 0, ccy: m.ccy, rule: 'flat', est: false };
+      if (m.instrument === 'fxfwd') {
+        o.ccy = (m.fwd && m.fwd.ccy) || m.ccy; o.rule = 'fwd'; o.px1 = p.px * (1 + fxm(o.ccy)) / (1 + fxm(m.ccy));
+      } else if (m.instrument === 'private') {
+        o.rule = 'unlisted';
+        if (kase === 'all') { o.r = num(sc.eu) || 0; o.est = true; o.px1 = p.px * (1 + o.r); }
+      } else if (m.instrument !== 'mmf') {
+        var deal = h.deal || null, brk = deal ? num(deal.breakPx) : null, from = p.px;
+        o.ccy = h.riskCcy || m.ccy;
+        if (deal && (deal.status === 'closing' || kase === 'hold')) o.rule = deal.status === 'closing' ? 'closing' : 'deal';
+        else {
+          var mv = stressMove(cfg, sc, h.factor);
+          if (deal && brk !== null) from = p.q >= 0 ? Math.min(p.px, brk) : p.px;
+          o.rule = deal ? 'break' : h.factor ? 'factor' : 'market';
+          o.r = mv.r; o.est = mv.est || !h.factor;
+          o.px1 = from * (1 + mv.r) * (1 + fxm(o.ccy)) / (1 + fxm(m.ccy));
+        }
+      }
+      out.pos[sec] = o;
+    });
+    if (kase === 'all') Object.keys(out.pos).forEach(function (sec) {
+      var par = (H[sec] || {}).parity, q = par && out.pos[par.sec];
+      if (!q) return;
+      var a = M.meta[sec], b = M.meta[par.sec];
+      out.pos[sec].px1 = q.px1 * b.k * V.pos[par.sec].fx * (1 + fxm(b.ccy)) * (num(par.ratio) || 1) / (a.k * V.pos[sec].fx * (1 + fxm(a.ccy)));
+      out.pos[sec].rule = 'parity';
+    });
+    // each holding's PnL in the base currency; a swap has no currency effect on its notional, only on its PnL
+    var chg = 0;
+    Object.keys(out.pos).forEach(function (sec) {
+      var o = out.pos[sec], p = V.pos[sec], m = M.meta[sec], fx1 = p.fx * (1 + fxm(m.ccy)), dpx = (o.px1 - p.px) * p.q * m.k * fx1;
+      o.fx = fxm(o.ccy);
+      if (m.instrument === 'swap') { o.pnl = dpx; out.swap += dpx; out.fxBal += p.mvL * p.fx * fxm(m.ccy); }
+      else o.pnl = dpx + p.mvL * p.fx * fxm(m.ccy);
+      if (o.est && Math.abs(o.pnl) >= 0.5) out.est = true;
+      chg += o.pnl;
+    });
+    Object.keys(V.bucket).forEach(function (k) { var b = V.bucket[k]; out.fxBal += b.v * fxm(b.ccy); });
+    out.pnl = chg + out.fxBal; out.nav1 = V.nav + out.pnl; out.pct = V.nav ? out.pnl / V.nav : null;
+    return out;
+  }
+
+  // =====================================================================================
   // profit and loss between two days, gross and net of fund costs
   function pnl(M, a, b, B, liveB, cache) {
     var Va = valuation(M, a, B, false, cache), Vb = valuation(M, b, B, liveB, cache);
@@ -1115,7 +1176,7 @@ var SFE = (function () {
     dn: dn, iso: iso, parts: parts, isBiz: isBiz, prevBiz: prevBiz, bizOnOrBefore: bizOnOrBefore, monthEndBefore: monthEndBefore,
     quarterEndBefore: quarterEndBefore, yearEndBefore: yearEndBefore, todayN: todayN, monthKey: monthKey,
     unit: unit, fxTicker: fxTicker, fxFromQuote: fxFromQuote, secName: secName, tickerOf: tickerOf, normType: normType, num: num,
-    prepare: prepare, fwdPrice: fwdPrice, buildDaily: buildDaily, valuation: valuation, avgBalance: avgBalance, adminBreaks: adminBreaks, launchUnamortised: launchUnamortised, pnl: pnl, report: report, priceAt: priceAt, accruedPerUnit: accruedPerUnit, fxAt: fxAt, rateAt: rateAt,
+    prepare: prepare, fwdPrice: fwdPrice, buildDaily: buildDaily, valuation: valuation, avgBalance: avgBalance, adminBreaks: adminBreaks, launchUnamortised: launchUnamortised, pnl: pnl, stress: stress, stressMove: stressMove, report: report, priceAt: priceAt, accruedPerUnit: accruedPerUnit, fxAt: fxAt, rateAt: rateAt,
     stateAt: stateAt, lastStatement: lastStatement, LABELS: LABELS, ACC_CATS: ACC_CATS, FIN_CATS: FIN_CATS, EXP_CATS: EXP_CATS, POSTED_CATS: POSTED_CATS, INCOME_CATS: INCOME_CATS, EXCH: EXCH
   };
 })();

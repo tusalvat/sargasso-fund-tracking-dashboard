@@ -18,6 +18,7 @@ This repository holds the code only. Fund data, reports, rates and working notes
 - `tools/day_prices.py`: puts a day's checked prices in the form the estimate reads.
 - `tools/estimate_day.js`: estimates the fund's latest day, by position, from closing prices before the prime broker's reports arrive, with the net exposure to each currency.
 - `tools/market_tables.py`: turns all of these into plain tables for an email: futures, closing prices, cross-asset, the fund's day by position, and currencies.
+- `tools/morning_tables.sh` and `tools/evening_tables.sh`: run the steps above for the two daily emails, from the price check to the finished tables.
 - `test/`: engine checks on a made-up book, and a rendering check.
 
 ## Stress tests

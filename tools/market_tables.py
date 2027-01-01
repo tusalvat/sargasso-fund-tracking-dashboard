@@ -4,8 +4,9 @@ usage: python3 -I tools/market_tables.py futures <prices.json> <out.html>
        python3 -I tools/market_tables.py closes <prices.json> <out.html>
        python3 -I tools/market_tables.py cross <cross-asset.json> <out.html>
        python3 -I tools/market_tables.py fund <day.json> <out.html> [<names.json>]
+       python3 -I tools/market_tables.py currencies <day.json> <out.html> [<prices.json>]
 
-futures and closes read the output of fetch_prices.py; cross reads the output of cross_asset.py; fund reads the output of estimate_day.js.
+futures and closes read the output of fetch_prices.py; cross reads the output of cross_asset.py; fund and currencies read the output of estimate_day.js.
 names.json gives shorter names for securities and trade groups: {"ABC LN Equity": "ABC plc"}.
 A figure that is not available is written n/a. Anything stale, mismatched, from one source or carried forward says so.
 """
@@ -169,11 +170,22 @@ def fund(D, names):
     return table(['Fund, ' + date(D['date']), 'USD', 'Return'], top) + '<p></p>' + table(['Position', 'Strategy', 'Price', 'Price move', 'Value or exposure', '1-day PnL' + e, 'Basis points of NAV'], body)
 
 
+def currencies(D, P):
+    """The 4pm London rates the fund is valued at, the evening rate if given, and what a 1% move is worth."""
+    e, body = ' (e)' if D['estimate'] else '', []
+    for c in sorted(D['currencies'], key=lambda c: -abs(c['usd'])):
+        now = P.get(c['ccy']) or {}
+        body.append(line([c['ccy'] + '-USD', num(c['rate'], 4), num(c['previous'], 4), pct(c['rate'] / c['previous'] - 1, 2), num(now.get('price'), 4),
+                          'n/a' if not now.get('price') else pct(now['price'] / c['rate'] - 1, 2), usd(c['usd']), usd(abs(c['usd']) / 100)]))
+    return table(['', '4pm London, ' + date(D['date']), '4pm, ' + date(D['previous']), 'Change', 'Evening rate', 'Since 4pm', 'Net fund exposure' + e, 'PnL of a 1% move'], body)
+
+
 def main():
-    if len(sys.argv) not in (4, 5) or sys.argv[1] not in ('futures', 'closes', 'cross', 'fund'):
+    if len(sys.argv) not in (4, 5) or sys.argv[1] not in ('futures', 'closes', 'cross', 'fund', 'currencies'):
         sys.exit(__doc__)
     d = json.load(open(sys.argv[2]))
-    h = cross(d) if sys.argv[1] == 'cross' else fund(d, json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}) if sys.argv[1] == 'fund' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
+    extra = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}
+    h = cross(d) if sys.argv[1] == 'cross' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
     open(sys.argv[3], 'w').write(h)
     print(len(h), 'characters')
 

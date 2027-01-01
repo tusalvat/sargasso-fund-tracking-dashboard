@@ -68,5 +68,20 @@ out.costs = B.accCost - A.accCost;
 var at1 = day.attr || {};
 out.income = (at1.credit || 0) + (at1.rebate || 0) + (at1.mmf || 0);
 out.fxBalances = out.net - seen - out.costs - out.income;   // cash held in other currencies, and currency on swap balances
+// net exposure to each currency: shares, private holdings, cash and swap balances, less forwards sold; a swap counts only
+// when the shares trade in another currency than the swap settles in, because its funding leg offsets the rest
+var E = {}, unit = function (c) { return c === 'GBp' ? 'GBP' : c; };
+function add(c, x) { if (c && c !== 'USD' && x) E[c] = (E[c] || 0) + x; }
+last.positions.forEach(function (p) {
+  var c = unit(p.priceCcy), k = p.priceCcy === 'GBp' ? 0.01 : 1;
+  if (p.instrument === 'swap') { add(c, p.mtmLocal || 0); if (p.nativeCcy && p.nativeCcy !== c) add(p.nativeCcy, p.qty * p.price * k * fx(S1, c) / fx(S1, p.nativeCcy)); }
+  else if (p.instrument !== 'mmf') add(c, p.qty * p.price * k);
+});
+out.positions.forEach(function (r) {
+  if (r.instrument === 'private') add(r.ccy, r.value / fx(S1, r.ccy));
+  if (r.instrument === 'fxfwd') add(r.security.slice(0, 3), r.qty);
+});
+(last.cash || []).concat(last.swapCash || []).forEach(function (b) { add(unit(b.ccy), b.balance); });
+out.currencies = Object.keys(S1.fx).map(function (c) { return { ccy: c, rate: S1.fx[c], previous: S0.fx[c], exposure: E[c] || 0, usd: (E[c] || 0) * S1.fx[c] }; });
 console.log(JSON.stringify(out, function (k, v) { return typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v; }, 1));
 if (of) fs.writeFileSync(of, JSON.stringify(out));

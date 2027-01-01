@@ -37,5 +37,11 @@ json.dump(D, open(d + '/f.json', 'w')); json.dump({'Pair': 'two legs'}, open(d +
 subprocess.run([sys.executable, '-I', here + '/../tools/market_tables.py', 'fund', d + '/f.json', d + '/f.html', d + '/n.json'], check=True, stdout=subprocess.DEVNULL)
 h = open(d + '/f.html').read()
 ok += ['Net, two legs' in h, '<b>$11</b>' in h, '<b>$10</b>' in h, '(e)' in h]
+
+# the holdings table shows prices and changes only
+json.dump({'L LN Equity': {'name': 'L plc', 'price': 110.0, 'previous': 100.0, 'date': '2020-01-08', 'currency': 'GBp', 'status': 'checked'}}, open(d + '/p.json', 'w'))
+subprocess.run([sys.executable, '-I', here + '/../tools/market_tables.py', 'holdings', d + '/p.json', d + '/p.html'], check=True, stdout=subprocess.DEVNULL)
+h = open(d + '/p.html').read()
+ok += ['L plc' in h, '110.00p' in h, '+10.00%' in h, 'Checked' in h]
 print('check PASS' if all(ok) else 'check FAIL ' + str(ok))
 sys.exit(0 if all(ok) else 1)

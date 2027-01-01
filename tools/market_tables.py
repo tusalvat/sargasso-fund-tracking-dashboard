@@ -3,10 +3,11 @@
 usage: python3 -I tools/market_tables.py futures <prices.json> <out.html>
        python3 -I tools/market_tables.py closes <prices.json> <out.html>
        python3 -I tools/market_tables.py cross <cross-asset.json> <out.html>
+       python3 -I tools/market_tables.py holdings <prices.json> <out.html> [<names.json>]
        python3 -I tools/market_tables.py fund <day.json> <out.html> [<names.json>]
        python3 -I tools/market_tables.py currencies <day.json> <out.html> [<prices.json> [<names.json>]]
 
-futures and closes read the output of fetch_prices.py; cross reads the output of cross_asset.py; fund and currencies read the output of estimate_day.js.
+futures, closes and holdings read the output of fetch_prices.py; cross reads the output of cross_asset.py; fund and currencies read the output of estimate_day.js.
 names.json gives shorter names for securities and trade groups: {"ABC LN Equity": "ABC plc"}. Its "exposure currency" entry, {"ABC LN Equity": "EUR"},
 counts a holding under the currency of the underlying share instead of the one it is quoted in, such as a depositary receipt.
 A figure that is not available is written n/a. Anything stale, mismatched, from one source or carried forward says so.
@@ -99,6 +100,16 @@ def prices(groups, P, live):
         if rows:
             body += [line([g, '', '', '', '', ''], True)] + rows
     return table(['', 'Last', 'Change', '% change', 'Time (London)' if live else 'Close of', 'Check'], body)
+
+
+def holdings(P, names):
+    """The last close of each security held, in its own quotation, without sizes or values."""
+    body = []
+    for k, r in P.items():
+        p, q = r.get('price'), r.get('previous')
+        unit = '{:,.2f}p' if r.get('currency') == 'GBp' else (r.get('currency') or '') + ' {:,.2f}'
+        body.append(line([names.get(k) or r['name'], 'n/a' if p is None else unit.format(p).strip(), 'n/a' if not p or not q else pct(p / q - 1, 2), date(r['date']) if r.get('date') else '', check(r)]))
+    return table(['Sargasso holding', 'Last close', '% change', 'Close of', 'Check'], body)
 
 
 def cross(X):
@@ -203,11 +214,11 @@ def currencies(D, P, names):
 
 
 def main():
-    if len(sys.argv) not in (4, 5, 6) or sys.argv[1] not in ('futures', 'closes', 'cross', 'fund', 'currencies'):
+    if len(sys.argv) not in (4, 5, 6) or sys.argv[1] not in ('futures', 'closes', 'holdings', 'cross', 'fund', 'currencies'):
         sys.exit(__doc__)
     d = json.load(open(sys.argv[2]))
     extra = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}
-    h = cross(d) if sys.argv[1] == 'cross' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra, json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
+    h = cross(d) if sys.argv[1] == 'cross' else holdings(d, extra) if sys.argv[1] == 'holdings' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra, json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
     open(sys.argv[3], 'w').write(h)
     print(len(h), 'characters')
 

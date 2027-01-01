@@ -2,12 +2,13 @@
 """Turns checked prices into plain HTML tables for an email.
 usage: python3 -I tools/market_tables.py futures <prices.json> <out.html>
        python3 -I tools/market_tables.py closes <prices.json> <out.html>
+       python3 -I tools/market_tables.py cash <prices.json> <out.html>
        python3 -I tools/market_tables.py cross <cross-asset.json> <out.html>
        python3 -I tools/market_tables.py holdings <prices.json> <out.html> [<names.json>]
        python3 -I tools/market_tables.py fund <day.json> <out.html> [<names.json>]
        python3 -I tools/market_tables.py currencies <day.json> <out.html> [<prices.json> [<names.json>]]
 
-futures, closes and holdings read the output of fetch_prices.py; cross reads the output of cross_asset.py; fund and currencies read the output of estimate_day.js.
+futures, closes, cash and holdings read the output of fetch_prices.py; cash has the markets whose futures have no public source; cross reads the output of cross_asset.py; fund and currencies read the output of estimate_day.js.
 names.json gives shorter names for securities and trade groups: {"ABC LN Equity": "ABC plc"}. Its "exposure currency" entry, {"ABC LN Equity": "EUR"},
 counts a holding under the currency of the underlying share instead of the one it is quoted in, such as a depositary receipt.
 A figure that is not available is written n/a. Anything stale, mismatched, from one source or carried forward says so.
@@ -23,6 +24,7 @@ CLOSES = [
     ('Government bond yields', ['US2Y', 'US10Y', 'US30Y', 'DE10Y', 'UK10Y', 'FR10Y', 'IT10Y', 'JP10Y']),
     ('Commodities', ['CL1', 'CO1', 'NG1', 'TTF', 'GC1', 'SI1', 'HG1']),
     ('Currencies and crypto', ['GBP', 'EUR', 'AUD', 'SEK', 'DXY', 'BTC'])]
+CASH = [('Equity indices', ['SX5E', 'DAX', 'UKX', 'HSI']), ('10-year government yields', ['DE10Y', 'UK10Y', 'JP10Y'])]
 NUMBER = re.compile(r'^(n/a|([A-Z]{3} )?[-+]?\$?[-+]?[\d,.]+(%|bp|x|p)?)$')
 GAP, TWO, ONE, HALF = '&emsp;', '&emsp;', '&#8199;', '&nbsp;'  # coded spaces, which email programs keep: two digits wide, one, and about half
 MONTHS = dict(zip('FGHJKMNQUVXZ', ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']))
@@ -214,11 +216,11 @@ def currencies(D, P, names):
 
 
 def main():
-    if len(sys.argv) not in (4, 5, 6) or sys.argv[1] not in ('futures', 'closes', 'holdings', 'cross', 'fund', 'currencies'):
+    if len(sys.argv) not in (4, 5, 6) or sys.argv[1] not in ('futures', 'closes', 'cash', 'holdings', 'cross', 'fund', 'currencies'):
         sys.exit(__doc__)
     d = json.load(open(sys.argv[2]))
     extra = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}
-    h = cross(d) if sys.argv[1] == 'cross' else holdings(d, extra) if sys.argv[1] == 'holdings' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra, json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
+    h = cross(d) if sys.argv[1] == 'cross' else holdings(d, extra) if sys.argv[1] == 'holdings' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra, json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}) if sys.argv[1] == 'currencies' else prices({'futures': FUTURES, 'closes': CLOSES, 'cash': CASH}[sys.argv[1]], d, sys.argv[1] == 'futures')
     open(sys.argv[3], 'w').write(h)
     print(len(h), 'characters')
 

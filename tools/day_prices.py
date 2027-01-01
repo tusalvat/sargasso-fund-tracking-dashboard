@@ -20,6 +20,8 @@ for spec in sys.argv[2:]:
     for k in ('GBP', 'EUR', 'AUD', 'SEK'):
         if k not in fx:
             print('  no 16:00 rate for', k)
+        elif M[k].get('fixDate') != day:
+            print('  16:00 rate for', k, 'is from', M[k].get('fixDate'))
     for k, r in H.items():
         print('  %-20s %s %s %s' % (k, r.get('price'), r.get('date'), r['status'] + (', STALE' if r.get('stale') else '')))
 json.dump(out, open(sys.argv[1], 'w'), indent=1)

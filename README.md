@@ -12,6 +12,9 @@ This repository holds the code only. Fund data, reports, rates and working notes
 - `tools/import_cantor.py`, `tools/import_velocity.py`, `tools/import_opus.py`: turn one day's reports from Cantor, Velocity and Opus into database documents.
 - `tools/check_import.js`: checks an import before it is written. Positions, balances and PnL must reconcile.
 - `tools/check_admin.js`: compares the administrator's NAV with the dashboard's.
+- `tools/fetch_prices.py`: reads market prices from two public sources and marks each one as checked, mismatched, single source or stale. `tools/markets.json` lists the instruments.
+- `tools/cross_asset.py`: works out performance and yield changes for a cross-asset table from those prices.
+- `tools/estimate_day.js`: estimates the fund's latest day, by position, from closing prices before the prime broker's reports arrive.
 - `test/`: engine checks on a made-up book, and a rendering check.
 
 ## Stress tests
@@ -25,7 +28,8 @@ python3 build.py
 node test/engine_test.js
 node test/fwd_test.js
 node test/stress_test.js
+python3 -I test/tools_test.py
 node test/make_mock.js && node test/look.js
 ```
 
-The three engine tests end with `check PASS`. The rendering check needs Playwright and writes screenshots to `test/shots/`.
+The three engine tests and the tools test end with `check PASS`. The rendering check needs Playwright and writes screenshots to `test/shots/`.

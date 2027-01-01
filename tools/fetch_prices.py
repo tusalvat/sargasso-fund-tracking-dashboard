@@ -169,7 +169,8 @@ def finish(m, day, y, f):
     o['status'] = 'single source'
     if f:
         days = (dt.date.fromisoformat(f['date']) - dt.date.fromisoformat(o['date'])).days if f['date'] else None
-        later = days is not None and 0 < days <= 4 and f['change'] is not None and (m.get('roll') or m.get('kind') == 'fx')
+        a = dt.date.fromisoformat(o['date'])
+        later = days is not None and 0 < days <= 4 and sum((a + dt.timedelta(days=i)).weekday() < 5 for i in range(1, days + 1)) <= 1 and f['change'] is not None and (m.get('roll') or m.get('kind') == 'fx')
         x = f['price'] - f['change'] if later else f['price']       # trading has moved on: compare with its previous close
         gap = abs(x - o['price']) if m.get('kind') == 'yield' else abs(x / o['price'] - 1) * 100
         o['gap'] = round(gap, 4)

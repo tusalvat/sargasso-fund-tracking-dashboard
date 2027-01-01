@@ -4,13 +4,14 @@ usage: python3 -I tools/market_tables.py futures <prices.json> <out.html>
        python3 -I tools/market_tables.py closes <prices.json> <out.html>
        python3 -I tools/market_tables.py cross <cross-asset.json> <out.html>
        python3 -I tools/market_tables.py fund <day.json> <out.html> [<names.json>]
-       python3 -I tools/market_tables.py currencies <day.json> <out.html> [<prices.json>]
+       python3 -I tools/market_tables.py currencies <day.json> <out.html> [<prices.json> [<names.json>]]
 
 futures and closes read the output of fetch_prices.py; cross reads the output of cross_asset.py; fund and currencies read the output of estimate_day.js.
-names.json gives shorter names for securities and trade groups: {"ABC LN Equity": "ABC plc"}.
+names.json gives shorter names for securities and trade groups: {"ABC LN Equity": "ABC plc"}. Its "exposure currency" entry, {"ABC LN Equity": "EUR"},
+counts a holding under the currency of the underlying share instead of the one it is quoted in, such as a depositary receipt.
 A figure that is not available is written n/a. Anything stale, mismatched, from one source or carried forward says so.
 """
-import datetime as dt, json, sys
+import datetime as dt, json, re, sys
 
 FUTURES = [
     ('Equities', ['ES1', 'NQ1', 'DM1', 'RTY1', 'NX1', 'VG1', 'GX1', 'Z1', 'HI1']),
@@ -21,7 +22,8 @@ CLOSES = [
     ('Government bond yields', ['US2Y', 'US10Y', 'US30Y', 'DE10Y', 'UK10Y', 'FR10Y', 'IT10Y', 'JP10Y']),
     ('Commodities', ['CL1', 'CO1', 'NG1', 'TTF', 'GC1', 'SI1', 'HG1']),
     ('Currencies and crypto', ['GBP', 'EUR', 'AUD', 'SEK', 'DXY', 'BTC'])]
-TD = {'left': '<td>%s</td>', 'right': '<td align="right">%s</td>'}
+NUMBER = re.compile(r'^(n/a|([A-Z]{3} )?[-+]?\$?[-+]?[\d,.]+(%|bp|x|p)?)$')
+GAP, TWO, ONE, HALF = '&emsp;', '&emsp;', '&#8199;', '&nbsp;'  # coded spaces, which email programs keep: two digits wide, one, and about half
 MONTHS = dict(zip('FGHJKMNQUVXZ', ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']))
 
 
@@ -46,17 +48,28 @@ def places(p):
     return 4 if p < 10 else 2
 
 
-def head(cells):
-    return '<thead><tr>' + ''.join(TD['left' if i == 0 else 'right'] % ('<b>%s</b>' % c if c else '') for i, c in enumerate(cells)) + '</tr></thead>'
-
-
 def line(cells, bold=False):
-    f = (lambda c: '<b>%s</b>' % c if c != '' else '') if bold else (lambda c: c)
-    return '<tr>' + ''.join(TD['left' if i == 0 else 'right'] % f(c) for i, c in enumerate(cells)) + '</tr>'
+    return (cells, bold)
+
+
+def width(text):
+    return sum(0.5 if c in ".,:'|ilj -" else 0.65 if c in 'frt()' else 1.4 if c in '%mwMW' else 1.15 if c.isupper() else 0.95 if c.islower() else 1 for c in text)
 
 
 def table(cols, body):
-    return '<table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse">' + head(cols) + '<tbody>' + ''.join(body) + '</tbody></table>'
+    """Email programs drop borders and alignment from the table, so the columns are spaced and right-aligned with coded spaces in the cells."""
+    rows, out = [line(cols, True)] + body, []
+    for i in range(len(cols)):
+        seen = [c[i] for c, _ in rows[1:] if c[i] != '']
+        right = i > 0 and sum(bool(NUMBER.match(c)) for c in seen) * 2 > len(seen)
+        full, cells = max(width(c[i]) for c, _ in rows), []
+        for c, bold in rows:
+            room = round((full - width(c[i])) * 2) if right else 0
+            text = c[i].replace('&', '&amp;')
+            cells.append('' if text == '' else (GAP if i else '') + TWO * (room // 4) + ONE * (room % 4 // 2) + HALF * (room % 2) + ('<b>%s</b>' % text if bold else text))
+        out.append(cells)
+    made = ['<tr>' + ''.join('<td>%s</td>' % c[r] for c in out) + '</tr>' for r in range(len(rows))]
+    return '<table><thead>' + made[0] + '</thead><tbody>' + ''.join(made[1:]) + '</tbody></table>'
 
 
 def check(r):
@@ -167,25 +180,29 @@ def fund(D, names):
     top = [line([n, a, b]) for n, a, b in (
         ('Net asset value' + e, usd(D['nav']), ''), ('1 day, net' + e, usd(D['net']), pct(D['netRet'], 2)),
         *((n + e, usd(D[k]['net']), pct(D[k]['netRet'], 2)) for n, k in (('Month to date, net', 'mtd'), ('Year to date, net', 'ytd'), ('Since inception, net', 'itd')) if D.get(k)))]
-    return table(['Fund, ' + date(D['date']), 'USD', 'Return'], top) + '<p></p>' + table(['Position', 'Strategy', 'Price', 'Price move', 'Value or exposure', '1-day PnL' + e, 'Basis points of NAV'], body)
+    return table(['Fund, ' + date(D['date']), 'USD', 'Return'], top) + '<p></p>' + table(['Position', 'Strategy', 'Price', 'Price move', 'Value or exposure', '1-day PnL' + e, 'bp of NAV'], body)
 
 
-def currencies(D, P):
+def currencies(D, P, moved):
     """The 4pm London rates the fund is valued at, the evening rate if given, and what a 1% move is worth."""
-    e, body = ' (e)' if D['estimate'] else '', []
-    for c in sorted(D['currencies'], key=lambda c: -abs(c['usd'])):
+    e, body, by = ' (e)' if D['estimate'] else '', [], {c['ccy']: c for c in D['currencies']}
+    for p in D['positions']:
+        if p['security'] in moved:
+            by[p['ccy']]['usd'] -= p['value']
+            by[moved[p['security']]]['usd'] += p['value']
+    for c in sorted((c for c in D['currencies'] if abs(c['usd']) >= 100), key=lambda c: -abs(c['usd'])):
         now = P.get(c['ccy']) or {}
         body.append(line([c['ccy'] + '-USD', num(c['rate'], 4), num(c['previous'], 4), pct(c['rate'] / c['previous'] - 1, 2), num(now.get('price'), 4),
                           'n/a' if not now.get('price') else pct(now['price'] / c['rate'] - 1, 2), usd(c['usd']), usd(abs(c['usd']) / 100)]))
-    return table(['', '4pm London, ' + date(D['date']), '4pm, ' + date(D['previous']), 'Change', 'Evening rate', 'Since 4pm', 'Net fund exposure' + e, 'PnL of a 1% move'], body)
+    return table(['', '4pm London, ' + date(D['date']), '4pm, ' + date(D['previous']), 'Change', 'Evening rate', 'Since 4pm', 'Net fund exposure' + e, '1% move, PnL'], body)
 
 
 def main():
-    if len(sys.argv) not in (4, 5) or sys.argv[1] not in ('futures', 'closes', 'cross', 'fund', 'currencies'):
+    if len(sys.argv) not in (4, 5, 6) or sys.argv[1] not in ('futures', 'closes', 'cross', 'fund', 'currencies'):
         sys.exit(__doc__)
     d = json.load(open(sys.argv[2]))
     extra = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}
-    h = cross(d) if sys.argv[1] == 'cross' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
+    h = cross(d) if sys.argv[1] == 'cross' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra, (json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}).get('exposure currency', {})) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
     open(sys.argv[3], 'w').write(h)
     print(len(h), 'characters')
 

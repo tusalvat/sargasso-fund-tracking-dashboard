@@ -14,7 +14,8 @@ This repository holds the code only. Fund data, reports, rates and working notes
 - `tools/check_admin.js`: compares the administrator's NAV with the dashboard's.
 - `tools/fetch_prices.py`: reads market prices from two public sources and marks each one as checked, mismatched, single source or stale. `tools/markets.json` lists the instruments.
 - `tools/cross_asset.py`: works out performance and yield changes for a cross-asset table from those prices.
-- `tools/estimate_day.js`: estimates the fund's latest day, by position, from closing prices before the prime broker's reports arrive.
+- `tools/estimate_day.js`: estimates the fund's latest day, by position, from closing prices before the prime broker's reports arrive, with the net exposure to each currency.
+- `tools/market_tables.py`: turns all of these into plain tables for an email: futures, closing prices, cross-asset, the fund's day by position, and currencies.
 - `test/`: engine checks on a made-up book, and a rendering check.
 
 ## Stress tests

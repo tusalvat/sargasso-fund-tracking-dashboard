@@ -183,18 +183,23 @@ def fund(D, names):
     return table(['Fund, ' + date(D['date']), 'USD', 'Return'], top) + '<p></p>' + table(['Position', 'Strategy', 'Price', 'Price move', 'Value or exposure', '1-day PnL' + e, 'bp of NAV'], body)
 
 
-def currencies(D, P, moved):
+def currencies(D, P, names):
     """The 4pm London rates the fund is valued at, the evening rate if given, and what a 1% move is worth."""
+    moved, notes = names.get('exposure currency', {}), []
     e, body, by = ' (e)' if D['estimate'] else '', [], {c['ccy']: c for c in D['currencies']}
     for p in D['positions']:
         if p['security'] in moved:
             by[p['ccy']]['usd'] -= p['value']
             by[moved[p['security']]]['usd'] += p['value']
+            notes.append('%s (%s) is counted under %s, the currency of the underlying shares, although it is quoted in %s.' % (names.get(p['security'], p['name']), usd(p['value']), moved[p['security']], p['ccy']))
+    for h in D.get('hedges', []):
+        notes.append('%s: %s %s held, %s sold forward, %s %s (%s) left unhedged and included in the %s line.' % (
+            names.get(h['group'], h['group']).replace(' after hedge', ''), h['ccy'], num(h['held'], 0), num(-h['forward'], 0), h['ccy'], num(h['net'], 0), usd(h['usd']), h['ccy']))
     for c in sorted((c for c in D['currencies'] if abs(c['usd']) >= 100), key=lambda c: -abs(c['usd'])):
         now = P.get(c['ccy']) or {}
         body.append(line([c['ccy'] + '-USD', num(c['rate'], 4), num(c['previous'], 4), pct(c['rate'] / c['previous'] - 1, 2), num(now.get('price'), 4),
                           'n/a' if not now.get('price') else pct(now['price'] / c['rate'] - 1, 2), usd(c['usd']), usd(abs(c['usd']) / 100)]))
-    return table(['', '4pm London, ' + date(D['date']), '4pm, ' + date(D['previous']), 'Change', 'Evening rate', 'Since 4pm', 'Net fund exposure' + e, '1% move, PnL'], body)
+    return table(['', '4pm London, ' + date(D['date']), '4pm, ' + date(D['previous']), 'Change', 'Evening rate', 'Since 4pm', 'Net fund exposure' + e, '1% move, PnL'], body) + ''.join('<p>%s</p>' % n for n in notes)
 
 
 def main():
@@ -202,7 +207,7 @@ def main():
         sys.exit(__doc__)
     d = json.load(open(sys.argv[2]))
     extra = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}
-    h = cross(d) if sys.argv[1] == 'cross' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra, (json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}).get('exposure currency', {})) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
+    h = cross(d) if sys.argv[1] == 'cross' else fund(d, extra) if sys.argv[1] == 'fund' else currencies(d, extra, json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}) if sys.argv[1] == 'currencies' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
     open(sys.argv[3], 'w').write(h)
     print(len(h), 'characters')
 

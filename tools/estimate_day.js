@@ -83,5 +83,12 @@ out.positions.forEach(function (r) {
 });
 (last.cash || []).concat(last.swapCash || []).forEach(function (b) { add(unit(b.ccy), b.balance); });
 out.currencies = Object.keys(S1.fx).map(function (c) { return { ccy: c, rate: S1.fx[c], previous: S0.fx[c], exposure: E[c] || 0, usd: (E[c] || 0) * S1.fx[c] }; });
+// a private holding hedged with a forward in the same trade group: what is held, sold forward and left unhedged
+out.hedges = [];
+out.positions.filter(function (f) { return f.instrument === 'fxfwd'; }).forEach(function (f) {
+  var c = f.security.slice(0, 3), held = 0;
+  out.positions.forEach(function (r) { if (r.group === f.group && r.instrument === 'private' && r.ccy === c) held += r.value / fx(S1, c); });
+  if (held) out.hedges.push({ group: f.group, ccy: c, held: held, forward: f.qty, net: held + f.qty, usd: (held + f.qty) * fx(S1, c) });
+});
 console.log(JSON.stringify(out, function (k, v) { return typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v; }, 1));
 if (of) fs.writeFileSync(of, JSON.stringify(out));

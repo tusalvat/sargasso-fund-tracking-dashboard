@@ -133,8 +133,47 @@ def close_on(sym, d):
     return {'price': x[-1][1], 'date': x[-1][0].isoformat()} if x else None
 
 
+CODES = 'FGHJKMNQUVXZ'
+
+
+def same_contract(m, y, day):
+    """A front-month series jumps to the next contract when one expires. Find the dated contract behind the last price and take
+    the previous close from that contract, so that a change in price is never the gap between two contracts."""
+    d = dt.date.fromisoformat(y['date'])
+    a, b = dt.datetime.combine(d - dt.timedelta(days=9), dt.time(), dt.timezone.utc), dt.datetime.combine(d + dt.timedelta(days=1), dt.time(23), dt.timezone.utc)
+    best, misses, y['months'] = None, 0, {}
+    for i in range(0, 8):
+        n = d.month - 1 + i
+        code = CODES[n % 12] + '%02d' % ((d.year + n // 12) % 100)
+        meta, pts = chart('%s%s.%s' % (m['yahoo'].split('=')[0], code, m['exchange']), 'interval=1d&period1=%d&period2=%d' % (a.timestamp(), b.timestamp()))
+        if not meta or not pts:
+            continue
+        tz = ZoneInfo(meta.get('exchangeTimezoneName') or 'UTC')
+        rows = {dt.datetime.fromtimestamp(t, tz).date(): c for t, c in pts}
+        if d not in rows:
+            continue
+        y['months'][code] = rows[d]
+        gap = abs(rows[d] / y['price'] - 1) * 100
+        before = [x for x in rows if x < d]
+        if gap <= 0.15 and before and (best is None or gap < best[0]):
+            best = (gap, code, rows[max(before)], max(before))
+        elif best:
+            misses += 1
+        if best and misses > 1:
+            break
+    if not best:
+        y['previousNote'] = 'contract not identified'
+        return
+    y['month'] = best[1]
+    if 'previous' in y and abs(best[2] / y['previous'] - 1) * 100 > 0.02:
+        y['seriesPrevious'], y['previousNote'] = y['previous'], 'front contract changed, previous close is that of the same contract'
+    y['previous'], y['previousDate'] = best[2], best[3].isoformat()
+
+
 def one(m, day, G=None):
     y = yahoo(m, day) if m.get('yahoo') else None
+    if y and m.get('exchange'):
+        same_contract(m, y, day)
     f = ft(m) if m.get('ft') else None
     g = (G or {}).get(m.get('govt'))
     if g and not f:
@@ -158,12 +197,12 @@ def finish(m, day, y, f):
         o.update(y); o['source'] = 'Yahoo Finance'
     elif f and f['date'] and f['date'] <= (day + dt.timedelta(days=4 if m.get('roll') else 0)).isoformat():
         o.update({'price': f['price'], 'date': f['date'], 'source': 'Financial Times', 'second': None})
-        if f['change'] is not None:
+        if f['change'] is not None and m.get('kind') != 'yield':       # the yield pages restart their daily change at midnight
             o['previous'] = round(f['price'] - f['change'], 6)
         f = None
     if o['source'] is None:
         return o
-    if 'previous' not in o and o['second'] and o['second']['change'] is not None and o['second']['date'] == o['date']:
+    if 'previous' not in o and m.get('kind') != 'yield' and o['second'] and o['second']['change'] is not None and o['second']['date'] == o['date']:
         o['previous'] = round(o['second']['price'] - o['second']['change'], 6)      # the close before, from the second source
     o['stale'] = o['date'] < day.isoformat()
     o['status'] = 'single source'
@@ -176,8 +215,16 @@ def finish(m, day, y, f):
         o['gap'] = round(gap, 4)
         if days == 0 or later:
             o['status'] = 'checked' if gap <= m.get('tol', 0.5) else 'mismatch'
+            if days == 0 and f['change'] is not None and o.get('previous') and m.get('kind', 'price') == 'price':
+                before = f['price'] - f['change']                 # the day's change is checked too, not only the level
+                if abs(before / o['previous'] - 1) * 100 > max(m.get('tol', 0.5), 1 if m.get('roll') else 0.5):
+                    o['status'], o['note'] = 'mismatch', 'previous close is %s in the second source' % round(before, 4)
         else:
             o['note'] = 'second source shows ' + str(f['date'])
+        other = [c for c, v in (o.get('months') or {}).items() if c != o.get('month') and abs(x / v - 1) * 100 <= 0.1]
+        if o['status'] == 'mismatch' and other and gap > m.get('tol', 0.5):
+            o['status'], o['note'] = 'single source', 'second source is on another contract month'
+    o.pop('months', None)
     return o
 
 
@@ -199,4 +246,5 @@ def main():
         print('%-26s %12s %s prev %s | %s %s %s%s' % (r['key'], r.get('price'), r.get('date'), r.get('previous'), (r.get('second') or {}).get('price'), (r.get('second') or {}).get('date'), r['status'].upper(), ', STALE' if r['stale'] else ''))
 
 
-main()
+if __name__ == '__main__':
+    main()

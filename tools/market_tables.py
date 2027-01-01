@@ -3,8 +3,10 @@
 usage: python3 -I tools/market_tables.py futures <prices.json> <out.html>
        python3 -I tools/market_tables.py closes <prices.json> <out.html>
        python3 -I tools/market_tables.py cross <cross-asset.json> <out.html>
+       python3 -I tools/market_tables.py fund <day.json> <out.html> [<names.json>]
 
-futures and closes read the output of fetch_prices.py; cross reads the output of cross_asset.py.
+futures and closes read the output of fetch_prices.py; cross reads the output of cross_asset.py; fund reads the output of estimate_day.js.
+names.json gives shorter names for securities and trade groups: {"ABC LN Equity": "ABC plc"}.
 A figure that is not available is written n/a. Anything stale, mismatched, from one source or carried forward says so.
 """
 import datetime as dt, json, sys
@@ -18,8 +20,8 @@ CLOSES = [
     ('Government bond yields', ['US2Y', 'US10Y', 'US30Y', 'DE10Y', 'UK10Y', 'FR10Y', 'IT10Y', 'JP10Y']),
     ('Commodities', ['CL1', 'CO1', 'NG1', 'TTF', 'GC1', 'SI1', 'HG1']),
     ('Currencies and crypto', ['GBP', 'EUR', 'AUD', 'SEK', 'DXY', 'BTC'])]
-TD = '<td style="padding:3px 8px;border:1px solid #bfbfbf;text-align:%s">%s</td>'
-TH = '<th style="padding:3px 8px;border:1px solid #bfbfbf;text-align:%s">%s</th>'
+TD = {'left': '<td>%s</td>', 'right': '<td align="right">%s</td>'}
+MONTHS = dict(zip('FGHJKMNQUVXZ', ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']))
 
 
 def date(s):
@@ -44,22 +46,22 @@ def places(p):
 
 
 def head(cells):
-    return '<thead><tr>' + ''.join(TH % ('left' if i == 0 else 'right', '<b>%s</b>' % c) for i, c in enumerate(cells)) + '</tr></thead>'
+    return '<thead><tr>' + ''.join(TD['left' if i == 0 else 'right'] % ('<b>%s</b>' % c if c else '') for i, c in enumerate(cells)) + '</tr></thead>'
 
 
 def line(cells, bold=False):
     f = (lambda c: '<b>%s</b>' % c if c != '' else '') if bold else (lambda c: c)
-    return '<tr>' + ''.join(TD % ('left' if i == 0 else 'right', f(c)) for i, c in enumerate(cells)) + '</tr>'
+    return '<tr>' + ''.join(TD['left' if i == 0 else 'right'] % f(c) for i, c in enumerate(cells)) + '</tr>'
 
 
 def table(cols, body):
-    return '<table style="border-collapse:collapse">' + head(cols) + '<tbody>' + ''.join(body) + '</tbody></table>'
+    return '<table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse">' + head(cols) + '<tbody>' + ''.join(body) + '</tbody></table>'
 
 
 def check(r):
     s = {'checked': 'Checked', 'in line with cash': 'In line with cash', 'mismatch': 'MISMATCH', 'single source': 'One source', 'carried forward': 'Carried forward', 'no data': 'No data'}.get(r['status'], r['status'])
     if r['status'] == 'mismatch' and r.get('second'):
-        s += ', second source ' + num(r['second']['price'], places(r['second']['price']))
+        s += ', ' + (r.get('note') or 'second source ' + num(r['second']['price'], places(r['second']['price'])))
     return s
 
 
@@ -72,11 +74,12 @@ def prices(groups, P, live):
             if not r or r.get('price') is None:
                 continue
             p, q, y = r['price'], r.get('previous'), r.get('kind') == 'yield'
+            name = r['name'] + (', %s %s' % (MONTHS[r['month'][0]], r['month'][1:]) if r.get('month') else '')
             if y:
-                c = [r['name'], num(p, 2) + '%', 'n/a' if q is None else num((p - q) * 100, 0, True) + 'bp', '']
+                c = [name, num(p, 2) + '%', 'n/a' if q is None else num((p - q) * 100, 0, True) + 'bp', '']
             else:
                 n = places(p)
-                c = [r['name'], num(p, n), 'n/a' if q is None else num(p - q, n, True), 'n/a' if not q else pct(p / q - 1, 2)]
+                c = [name, num(p, n), 'n/a' if q is None else num(p - q, n, True), 'n/a' if not q else pct(p / q - 1, 2)]
             when = date(r['date']) + (' ' + r['time'] if live and r.get('time') else '')
             rows.append(line(c + [when, check(r)]))
         if rows:
@@ -119,11 +122,58 @@ def cross(X):
     return ''.join(out)
 
 
+def usd(x):
+    return '$0' if round(x) == 0 else ('-' if x < 0 else '') + '${:,.0f}'.format(abs(x))
+
+
+def quote(p, r):
+    if p is None or p == 0:
+        return ''
+    return '{:,.2f}p'.format(p) if r['security'].endswith(' LN Equity') else '%s %s' % (r['ccy'], '{:,.2f}'.format(p))
+
+
+def fund(D, names):
+    """One line for each position, a net line for each group with more than one leg, then income, costs, currency and the total."""
+    e, nav, att = ' (e)' if D['estimate'] else '', D['previousNav'], D.get('attribution') or {}
+    held = {h['security'] for h in D['held']}
+    bp = lambda x: num(x / nav * 1e4, 1, True)
+    groups = {}
+    for p in D['positions']:
+        p = dict(p)
+        if p['instrument'] == 'mmf':
+            p['change'] += att.get('mmf') or 0
+        groups.setdefault(p['group'] or p['security'], []).append(p)
+    order = sorted(groups.items(), key=lambda g: (all(p['instrument'] == 'mmf' for p in g[1]), -abs(sum(p['change'] for p in g[1]))))
+    body = []
+    for g, ps in order:
+        for p in ps:
+            name = names.get(p['security']) or p['name'] or p['security']
+            if p['security'] in names:
+                pass
+            elif p['instrument'] == 'fxfwd':
+                name = 'FX forward, %s %s %s' % ('sold' if p['qty'] < 0 else 'bought', p['security'][:3], '{:,.0f}'.format(abs(p['qty'])))
+            elif p['instrument'] == 'swap' and 'swap' not in name:
+                name += ', swap'
+            px, pv = p['price'], p['previousPrice']
+            move = 'not priced' if p['security'] in held else pct(px / pv - 1, 2) if px and pv and p['instrument'] != 'mmf' else ''
+            body.append(line([name, p['strategy'] or '', quote(px, p) if p['instrument'] != 'mmf' else '', move, usd(p['value']), usd(p['change']), bp(p['change'])]))
+        if len([p for p in ps if abs(p['value']) >= 50 or abs(p['change']) >= 0.5]) > 1:
+            c = sum(p['change'] for p in ps)
+            body.append(line(['Net, ' + names.get(g, g), '', '', '', usd(sum(p['value'] for p in ps)), usd(c), bp(c)], True))
+    for n, v in (('Credit interest and stock loan rebate', (att.get('credit') or 0) + (att.get('rebate') or 0)), ('Currency on cash and swap balances', D['fxBalances']), ('Fund costs', D['costs'])):
+        body.append(line([n, '', '', '', '', usd(v), bp(v)]))
+    body.append(line(['Net performance', '', '', '', '', usd(D['net']), bp(D['net'])], True))
+    top = [line([n, a, b]) for n, a, b in (
+        ('Net asset value' + e, usd(D['nav']), ''), ('1 day, net' + e, usd(D['net']), pct(D['netRet'], 2)),
+        *((n + e, usd(D[k]['net']), pct(D[k]['netRet'], 2)) for n, k in (('Month to date, net', 'mtd'), ('Year to date, net', 'ytd'), ('Since inception, net', 'itd')) if D.get(k)))]
+    return table(['Fund, ' + date(D['date']), 'USD', 'Return'], top) + '<p></p>' + table(['Position', 'Strategy', 'Price', 'Price move', 'Value or exposure', '1-day PnL' + e, 'Basis points of NAV'], body)
+
+
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in ('futures', 'closes', 'cross'):
+    if len(sys.argv) not in (4, 5) or sys.argv[1] not in ('futures', 'closes', 'cross', 'fund'):
         sys.exit(__doc__)
     d = json.load(open(sys.argv[2]))
-    h = cross(d) if sys.argv[1] == 'cross' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
+    h = cross(d) if sys.argv[1] == 'cross' else fund(d, json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}) if sys.argv[1] == 'fund' else prices(FUTURES if sys.argv[1] == 'futures' else CLOSES, d, sys.argv[1] == 'futures')
     open(sys.argv[3], 'w').write(h)
     print(len(h), 'characters')
 

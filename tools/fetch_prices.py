@@ -65,7 +65,8 @@ def yahoo(m, day):
     ds = sorted(d for d in rows if d <= day)
     if not ds:
         return None
-    o = {'price': rows[ds[-1]], 'date': ds[-1].isoformat(), 'currency': meta.get('currency'), 'name': meta.get('shortName')}
+    o = {'price': rows[ds[-1]], 'date': ds[-1].isoformat(), 'currency': meta.get('currency'), 'contract': meta.get('shortName'),
+         'time': when.astimezone(LON).strftime('%H:%M') if when and when.date() == ds[-1] else None}
     if len(ds) > 1:
         o['previous'], o['previousDate'] = rows[ds[-2]], ds[-2].isoformat()
     if m.get('kind') == 'fx':
@@ -152,7 +153,7 @@ def one(m, day, G=None):
 
 
 def finish(m, day, y, f):
-    o = {'key': m['key'], 'name': m.get('name'), 'source': None, 'second': f, 'status': 'no data', 'stale': False}
+    o = {'key': m['key'], 'name': m.get('name'), 'kind': m.get('kind', 'price'), 'source': None, 'second': f, 'status': 'no data', 'stale': False}
     if y:
         o.update(y); o['source'] = 'Yahoo Finance'
     elif f and f['date'] and f['date'] <= (day + dt.timedelta(days=4 if m.get('roll') else 0)).isoformat():
